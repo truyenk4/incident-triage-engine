@@ -1,3 +1,4 @@
+import fastifyCors from '@fastify/cors';
 import fastifySwagger from '@fastify/swagger';
 import fastifySwaggerUi from '@fastify/swagger-ui';
 import { pathToFileURL } from 'node:url';
@@ -34,6 +35,18 @@ export function buildApiServer(): FastifyInstance {
 
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
+
+  const corsOrigin =
+    env.CORS_ORIGIN === '*'
+      ? true
+      : env.CORS_ORIGIN.split(',')
+          .map((item) => item.trim())
+          .filter(Boolean);
+
+  void app.register(fastifyCors, {
+    origin: corsOrigin,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  });
 
   void app.register(fastifySwagger, {
     openapi: {
@@ -113,9 +126,13 @@ export function buildApiServer(): FastifyInstance {
 
 async function start(): Promise<void> {
   const app = buildApiServer();
+  let stopEmbeddedWorker: (() => Promise<void>) | null = null;
 
   const shutdown = async (signal: string): Promise<void> => {
     logger.info({ signal }, 'Shutting down api-server');
+    if (stopEmbeddedWorker) {
+      await stopEmbeddedWorker();
+    }
     await app.close();
     await closeQueueResources();
     await pool.end();
@@ -129,11 +146,18 @@ async function start(): Promise<void> {
     void shutdown('SIGTERM');
   });
 
-  await app.listen({ host: env.API_HOST, port: env.API_PORT });
+  const listenPort = env.PORT ?? env.API_PORT;
+  await app.listen({ host: env.API_HOST, port: listenPort });
   logger.info(
-    { host: env.API_HOST, port: env.API_PORT },
+    { host: env.API_HOST, port: listenPort },
     'api-server listening',
   );
+
+  if (env.RUN_EMBEDDED_WORKER === 'true') {
+    const { startWorkerRuntime } = await import('../worker/runner.js');
+    stopEmbeddedWorker = await startWorkerRuntime();
+    logger.info('Embedded worker started inside api-server (RUN_EMBEDDED_WORKER=true)');
+  }
 }
 
 const isEntrypoint =

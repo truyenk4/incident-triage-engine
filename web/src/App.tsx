@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { API_BASE_URL } from './api/client';
 import { ChatWidgetPage } from './pages/ChatWidgetPage';
 import { OpsDashboardPage } from './pages/OpsDashboardPage';
 
@@ -43,7 +44,7 @@ export function App() {
           </button>
           <a
             className="tab-btn"
-            href="/docs"
+            href={`${API_BASE_URL}/docs`}
             target="_blank"
             rel="noreferrer"
             style={{ textDecoration: 'none' }}

@@ -55,8 +55,9 @@ export function buildBullMqConnectionOptions(redisUrl = env.REDIS_URL): Connecti
 }
 
 export const redis = new Redis(env.REDIS_URL, {
-  maxRetriesPerRequest: 3,
-  lazyConnect: false,
+  maxRetriesPerRequest: null,
+  enableReadyCheck: false,
+  ...(env.REDIS_URL.startsWith('rediss://') ? { tls: {} } : {}),
 });
 
 const bullMqConnection = buildBullMqConnectionOptions();

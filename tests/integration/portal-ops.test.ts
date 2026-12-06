@@ -3,7 +3,10 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApiServer } from '../../src/api/server.js';
 import { pool } from '../../src/db/client.js';
-import { closeQueueResources } from '../../src/queue/queues.js';
+import {
+  buildBullMqConnectionOptions,
+  closeQueueResources,
+} from '../../src/queue/queues.js';
 
 const TENANT_SHOE_ID = '11111111-1111-4111-8111-111111111111';
 
@@ -164,6 +167,24 @@ describe('Portal & Ops API Routes (Approve via RefundService, Reject, Metrics, D
     expect(spec.paths['/api/v1/portal/tenants']).toBeDefined();
     expect(spec.paths['/api/v1/ops/approvals']).toBeDefined();
     expect(spec.paths['/api/v1/ops/tickets/{ticketId}/approve']).toBeDefined();
+  });
+
+  it('enables CORS headers and configures Upstash rediss:// TLS + maxRetriesPerRequest: null', async () => {
+    const corsRes = await app.inject({
+      method: 'GET',
+      url: '/api/v1/health',
+      headers: { origin: 'https://incident-triage.vercel.app' },
+    });
+    expect(corsRes.statusCode).toBe(200);
+    expect(corsRes.headers['access-control-allow-origin']).toBe(
+      'https://incident-triage.vercel.app',
+    );
+
+    const upstashOpts = buildBullMqConnectionOptions(
+      'rediss://default:secret@my-redis.upstash.io:6379',
+    ) as { maxRetriesPerRequest?: number | null; tls?: unknown };
+    expect(upstashOpts.maxRetriesPerRequest).toBeNull();
+    expect(upstashOpts.tls).toEqual({});
   });
 });
 

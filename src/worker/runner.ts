@@ -14,13 +14,17 @@ import { TriageProcessor, moveTicketToDlq } from './triage-processor.js';
 
 // ── Worker Runner ──
 
-async function startWorker(): Promise<void> {
+/**
+ * Starts the BullMQ triage worker, Outbox processor, and StuckWatchdog cron,
+ * returning a graceful teardown callback reusable by standalone and embedded modes.
+ */
+export async function startWorkerRuntime(): Promise<() => Promise<void>> {
   const log = logger.child({ process: 'worker-server' });
   const processor = new TriageProcessor({ dbPool: pool });
   const outboxProcessor = new OutboxProcessor(pool);
   const stuckWatchdog = new StuckWatchdog(pool);
 
-  const worker = new Worker<TicketTriageJobPayload>(
+  const triageWorker = new Worker<TicketTriageJobPayload>(
     TICKET_TRIAGE_QUEUE,
     async (job) => {
       await processor.process(job.data);
@@ -31,7 +35,7 @@ async function startWorker(): Promise<void> {
     },
   );
 
-  worker.on('failed', (job, err) => {
+  triageWorker.on('failed', (job, err) => {
     if (!job) {
       return;
     }
@@ -60,16 +64,26 @@ async function startWorker(): Promise<void> {
     }
   });
 
-  await worker.waitUntilReady();
+  await triageWorker.waitUntilReady();
 
   outboxProcessor.start();
   stuckWatchdog.start();
 
-  const shutdown = async (signal: string): Promise<void> => {
-    log.info({ signal }, 'Shutting down worker-server');
+  log.info({ queue: TICKET_TRIAGE_QUEUE }, 'worker runtime started');
+
+  return async () => {
     outboxProcessor.stop();
     stuckWatchdog.stop();
-    await worker.close();
+    await triageWorker.close();
+  };
+}
+
+async function startWorker(): Promise<void> {
+  const stopWorker = await startWorkerRuntime();
+
+  const shutdown = async (signal: string): Promise<void> => {
+    logger.info({ signal }, 'Shutting down worker-server');
+    await stopWorker();
     await closeQueueResources();
     await pool.end();
     process.exit(0);
@@ -81,8 +95,6 @@ async function startWorker(): Promise<void> {
   process.on('SIGTERM', () => {
     void shutdown('SIGTERM');
   });
-
-  log.info({ queue: TICKET_TRIAGE_QUEUE }, 'worker-server started');
 }
 
 const isEntrypoint =
