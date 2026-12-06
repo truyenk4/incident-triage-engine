@@ -1,0 +1,86 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify-and-test:
+    name: Lint, Typecheck & Integration Tests
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: password
+          POSTGRES_DB: incident_triage_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://postgres:password@localhost:5432/incident_triage_test
+      REDIS_URL: redis://localhost:6379
+      GEMINI_API_KEY: dummy-key-for-offline-tests
+      GEMINI_MODEL: gemini-2.5-flash
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install Backend dependencies
+        run: npm ci
+
+      - name: Run Lint & Typecheck
+        run: |
+          npm run lint
+          npm run typecheck
+
+      - name: Build Backend & Copy Migrations
+        run: npm run build
+
+      - name: Run Database Migrations
+        run: node dist/db/migrate.js
+
+      - name: Run Unit & Integration Tests (Vitest)
+        run: npm test
+
+      - name: Build Frontend Portal
+        run: |
+          npm --prefix web ci
+          npm --prefix web run build
+
+  deploy-production:
+    name: Trigger Render Deploy
+    needs: verify-and-test
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Trigger Render Deploy Hook
+        run: curl -f -X POST "${{ secrets.RENDER_DEPLOY_HOOK_URL }}"
