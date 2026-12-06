@@ -9,7 +9,7 @@
     "start:all": "node dist/api/server.js",
     "dev:worker": "tsx watch src/worker/runner.ts",
     "start:worker": "node dist/worker/runner.js",
-    "build": "tsc",
+    "build": "tsc && node -e \"require('fs').cpSync('src/db/migrations', 'dist/db/migrations', { recursive: true })\"",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src",
     "test": "vitest run",
