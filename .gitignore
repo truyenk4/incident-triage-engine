@@ -1,0 +1,29 @@
+# My Skills: begin
+.agents/skills/ponytail-audit
+.agents/skills/ponytail-gain
+.agents/skills/ponytail-review
+# My Skills: end
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Dependencies & build outputs
+node_modules/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

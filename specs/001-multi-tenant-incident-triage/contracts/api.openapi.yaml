@@ -1,0 +1,272 @@
+openapi: 3.1.0
+info:
+  title: Multi-Tenant Incident Triage & Action Engine API
+  version: 1.0.0
+  description: >
+    HTTP contract for `api-server` (Fastify + Zod). Strictly handles request validation,
+    webhook idempotency, queue dispatch, and Ops/Portal queries. All AI & outbox processing
+    runs asynchronously in `worker-server`.
+
+paths:
+  /api/v1/health:
+    get:
+      summary: Health check for api-server, PostgreSQL, and Redis
+      responses:
+        '200':
+          description: Service healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum: [ok]
+                  postgres:
+                    type: string
+                    enum: [up]
+                  redis:
+                    type: string
+                    enum: [up]
+
+  /api/v1/webhooks/tickets:
+    post:
+      summary: Ingest customer complaint webhook asynchronously
+      description: >
+        Validates payload via Zod, checks `event_id` idempotency in Redis/PostgreSQL,
+        inserts `PENDING` ticket, enqueues job onto BullMQ `ticket-triage`, and responds
+        within 50ms.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookTicketRequest'
+      responses:
+        '202':
+          description: New complaint accepted and queued for triage
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, ticketId, eventId]
+                properties:
+                  status:
+                    type: string
+                    enum: [accepted]
+                  ticketId:
+                    type: string
+                    format: uuid
+                  eventId:
+                    type: string
+        '200':
+          description: Duplicate `event_id` detected; no side effects executed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, eventId]
+                properties:
+                  status:
+                    type: string
+                    enum: [duplicate]
+                  eventId:
+                    type: string
+                  ticketId:
+                    type: string
+                    format: uuid
+        '400':
+          description: Zod validation failure or unknown tenant/order reference
+
+  /api/v1/portal/tenants:
+    get:
+      summary: List tenants, sample orders, and policy titles for Demo Chat Widget
+      responses:
+        '200':
+          description: Tenant catalog with sample orders
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tenants:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PortalTenant'
+
+  /api/v1/portal/tickets/{ticketId}:
+    get:
+      summary: Fetch ticket status, wallet balance, and widget messages for a ticket
+      parameters:
+        - name: ticketId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: tenantId
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Ticket detail scoped to tenantId
+        '404':
+          description: Ticket not found for tenant
+
+  /api/v1/ops/approvals:
+    get:
+      summary: List tickets in NEEDS_HUMAN_APPROVAL status
+      parameters:
+        - name: tenantId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Pending human approvals
+
+  /api/v1/ops/tickets/{ticketId}/approve:
+    post:
+      summary: Human operator approves refund for NEEDS_HUMAN_APPROVAL ticket
+      parameters:
+        - name: ticketId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tenantId, reviewerId]
+              properties:
+                tenantId:
+                  type: string
+                  format: uuid
+                reviewerId:
+                  type: string
+                  minLength: 1
+                overrideAmount:
+                  type: integer
+                  minimum: 1
+                note:
+                  type: string
+      responses:
+        '200':
+          description: Refund executed atomically and ticket marked RESOLVED
+        '409':
+          description: Ticket is no longer in NEEDS_HUMAN_APPROVAL state
+
+  /api/v1/ops/tickets/{ticketId}/reject:
+    post:
+      summary: Human operator rejects NEEDS_HUMAN_APPROVAL ticket
+      parameters:
+        - name: ticketId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tenantId, reviewerId, reason]
+              properties:
+                tenantId:
+                  type: string
+                  format: uuid
+                reviewerId:
+                  type: string
+                  minLength: 1
+                reason:
+                  type: string
+                  minLength: 1
+      responses:
+        '200':
+          description: Ticket marked RESOLVED with rejection notice queued in outbox_events
+
+  /api/v1/ops/dlq:
+    get:
+      summary: List jobs currently in ticket-triage-dlq
+      responses:
+        '200':
+          description: Dead Letter Queue job list
+
+  /api/v1/ops/metrics:
+    get:
+      summary: Aggregate token usage and latency metrics from ai_audit_logs
+      parameters:
+        - name: tenantId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Aggregated AI telemetry metrics
+
+components:
+  schemas:
+    WebhookTicketRequest:
+      type: object
+      required: [event_id, tenant_id, customer_id, order_id, message]
+      properties:
+        event_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        tenant_id:
+          type: string
+          format: uuid
+        customer_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        order_id:
+          type: string
+          format: uuid
+        message:
+          type: string
+          minLength: 1
+          maxLength: 4000
+
+    PortalTenant:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        slug:
+          type: string
+        name:
+          type: string
+        orders:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+                format: uuid
+              orderCode:
+                type: string
+              customerId:
+                type: string
+              status:
+                type: string
+                enum: [PENDING, SHIPPING, DELIVERED, CANCELLED]
+              totalAmount:
+                type: integer
+
