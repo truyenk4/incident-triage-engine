@@ -64,8 +64,10 @@ jobs:
       - name: Build Backend & Copy Migrations
         run: npm run build
 
-      - name: Run Database Migrations
-        run: node dist/db/migrate.js
+      - name: Run Database Migrations & Seed Test Data
+        run: |
+          node dist/db/migrate.js
+          node dist/db/seed.js
 
       - name: Run Unit & Integration Tests (Vitest)
         run: npm test
